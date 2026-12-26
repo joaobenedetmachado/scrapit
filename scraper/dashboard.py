@@ -103,20 +103,23 @@ def api_run(name: str):
 
     _jobs[name] = {"status": "running", "error": None, "finished_at": None}
 
-    def _run():
+    async def _run():
         try:
-            from scraper.scrapers import grab_elements_by_directive
+            from scraper.scrapers import directive_results
             from scraper.storage import json_file
-            results = asyncio.run(grab_elements_by_directive(str(yaml_path)))
-            if not isinstance(results, list):
-                results = [results]
-            OUTPUT_DIR.mkdir(exist_ok=True)
-            json_file.save(results, name)
+            async with directive_results(str(yaml_path)) as results:
+                if results is None:
+                    _jobs[name] = {"status": "skipped", "error": None, "finished_at": datetime.now().isoformat()}
+                    return
+                if not isinstance(results, list):
+                    results = [results]
+                OUTPUT_DIR.mkdir(exist_ok=True)
+                json_file.save(results, name)
             _jobs[name] = {"status": "done", "error": None, "finished_at": datetime.now().isoformat()}
         except Exception as e:
             _jobs[name] = {"status": "error", "error": str(e), "finished_at": datetime.now().isoformat()}
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=lambda: asyncio.run(_run()), daemon=True).start()
     return {"status": "running"}
 
 
@@ -319,6 +322,10 @@ async function runDirective(name, btn) {
       btn.textContent = '▶'; btn.className = 'run-btn'; btn.disabled = false;
       await loadDirectives();
       if (_current === name) await renderResults(name, 1);
+    } else if (s.status === 'skipped') {
+      clearInterval(_polling[name]);
+      btn.textContent = '▶'; btn.className = 'run-btn'; btn.disabled = false;
+      btn.title = 'Skipped because another worker is running this directive';
     } else if (s.status === 'error') {
       clearInterval(_polling[name]);
       btn.textContent = '✗'; btn.className = 'run-btn error'; btn.disabled = false;

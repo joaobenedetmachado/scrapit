@@ -1,7 +1,7 @@
 import asyncio
 import pika
 from scraper.config import RABBITMQ_HOST, RABBITMQ_PORT, RABBITMQ_USER, RABBITMQ_PASS
-from scraper.scrapers import grab_elements_by_directive
+from scraper.scrapers import directive_results
 from scraper.storage.mongo import save_scraped
 
 _QUEUE = "scrapers_queue"
@@ -10,11 +10,14 @@ _loop = asyncio.new_event_loop()
 asyncio.set_event_loop(_loop)
 
 
+async def _consume(directive):
+    async with directive_results(directive) as data:
+        if data is not None:
+            print(save_scraped(data))
+
+
 def _callback(ch, method, properties, body):
-    directive = body.decode()
-    data = _loop.run_until_complete(grab_elements_by_directive(directive))
-    result = save_scraped(data)
-    print(result)
+    _loop.run_until_complete(_consume(body.decode()))
 
 
 def start():

@@ -21,6 +21,7 @@ import random
 import re
 import time
 import yaml
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from scraper import transforms as _transforms
@@ -28,6 +29,7 @@ from scraper import validators as _validators
 from scraper import hooks
 from scraper.reporter import ScrapeStats, count_fields
 from scraper.logger import log
+from scraper.lock import directive_lock
 
 
 # Required keys for directive validation
@@ -105,9 +107,17 @@ async def grab_elements_by_directive(path: str, resume: bool = False, timeout: i
     """
     Main entry point. Returns a single dict for simple scrapes,
     or a list of dicts for paginated / spider / multi-site scrapes.
+    A run skipped because its directive is already locked returns an empty list.
 
     timeout: per-request timeout in seconds (overrides directive-level setting).
     """
+    async with directive_results(path, resume, timeout, on_result) as result:
+        return [] if result is None else result
+
+
+@asynccontextmanager
+async def directive_results(path: str, resume=False, timeout=None, on_result=None):
+    """Hold the lease through output writes. None means another run owns it."""
     with open(path) as f:
         dados = yaml.safe_load(f)
 
@@ -122,6 +132,14 @@ async def grab_elements_by_directive(path: str, resume: bool = False, timeout: i
     dados = _apply_throttle(dados)
 
     directive_name = Path(path).stem
+    async with directive_lock(directive_name, dados.get("max_expected_runtime", 3600)) as acquired:
+        if not acquired:
+            yield None
+            return
+        yield await _scrape(dados, directive_name, resume, on_result)
+
+
+async def _scrape(dados, directive_name, resume, on_result):
     stats = ScrapeStats(directive=directive_name, url=dados.get("site", ""))
     hooks.fire("before_scrape", dados)
 
