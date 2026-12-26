@@ -592,6 +592,23 @@ This will start a long-running process that waits for the next scheduled time, r
 
 ---
 
+### Prevent overlapping runs
+
+Install `redis>=5` and set `SCRAPIT_LOCK_REDIS_URL` to the same Redis database on
+each worker to enable directive locking. Leave it unset to run as before. This
+setting is independent of the HTTP cache.
+
+Scrapit acquires `scrapit:lock:<directive_name>` before scraping and holds it
+through output writes. The name is the YAML filename without its extension.
+A second worker logs a warning and skips that directive without writing results.
+Different directive names can still run at the same time. If Redis is configured
+but unavailable, acquisition fails and the run does not start.
+
+The lock expires after 3,600 seconds by default so a crashed worker cannot leave
+it behind indefinitely. Set `max_expected_runtime: 7200` at the top level of a
+directive for a two-hour lease. Choose a duration longer than the entire run,
+including saves. Leases do not renew, so another worker can start after expiry.
+
 ## Hook System
 
 Register Python callbacks for scrape lifecycle events:

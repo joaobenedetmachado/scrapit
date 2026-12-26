@@ -17,7 +17,7 @@ import json
 import sys
 from pathlib import Path
 
-from scraper.scrapers import grab_elements_by_directive
+from scraper.scrapers import directive_results
 from scraper.storage import json_file, mongo
 from scraper.storage import csv_file as csv_storage
 from scraper.storage import sqlite as sqlite_storage
@@ -116,7 +116,25 @@ def _save(result: dict | list, name: str, dest: str, *, output_dir: str | None =
 
 # ── Core run ──────────────────────────────────────────────────────────────────
 
-def _run_one(
+def _run_one(directive_path: Path, dest: str, *, resume=False, timeout=None, stream=False, **options):
+    def _on_result(record, idx, total):
+        print(json.dumps(record, default=str), flush=True)
+
+    async def run():
+        async with directive_results(
+            str(directive_path), resume=resume, timeout=timeout,
+            on_result=_on_result if stream else None,
+        ) as result:
+            if result is None:
+                return False
+            _handle_result(result, directive_path, dest, **options)
+            return True
+
+    return asyncio.run(run())
+
+
+def _handle_result(
+    result: dict | list,
     directive_path: Path,
     dest: str,
     *,
@@ -127,24 +145,9 @@ def _run_one(
     notify_config: dict | None = None,
     spreadsheet_id: str = None,
     credentials_path: str = None,
-    resume: bool = False,
-    timeout: int | None = None,
-    stream: bool = False,
 ):
     import yaml
     name = directive_path.stem
-
-    _stream_results = []
-
-    def _on_result(record, idx, total):
-        if stream:
-            print(json.dumps(record, default=str), flush=True)
-        _stream_results.append(record)
-
-    result = asyncio.run(grab_elements_by_directive(
-        str(directive_path), resume=resume, timeout=timeout,
-        on_result=_on_result if stream else None,
-    ))
 
     # Pretty-print to console
     print(json.dumps(result, indent=2, default=str))
@@ -262,23 +265,29 @@ def cmd_batch(args):
     spreadsheet_id = getattr(args, 'sheets_id', None)
     credentials_path = getattr(args, 'sheets_credentials', None)
     quiet = getattr(args, 'quiet', False)
-    ok, failed = 0, 0
+    ok, failed, skipped = 0, 0, 0
     for y in yamls:
         print(f"\n{'─' * 50}")
         print(f"  {y.name}")
         print(f"{'─' * 50}")
         try:
-            _run_one(y, dest, output_dir=output_dir, compact=compact, preview=args.preview,
-                     detect_changes=args.diff, resume=resume,
-                     spreadsheet_id=spreadsheet_id, credentials_path=credentials_path)
-            ok += 1
+            ran = _run_one(
+                y, dest, output_dir=output_dir, compact=compact, preview=args.preview,
+                detect_changes=args.diff, resume=resume,
+                spreadsheet_id=spreadsheet_id, credentials_path=credentials_path,
+            )
+            if ran:
+                ok += 1
+            else:
+                skipped += 1
         except Exception as e:
             log(f"batch: error in {y.name}: {e}", "error")
             print(f"  ✗ ERROR: {e}", file=sys.stderr)
             failed += 1
 
     if not quiet:
-        print(f"\nbatch done — {ok} succeeded, {failed} failed.")
+        extra = f", {skipped} skipped" if skipped else ""
+        print(f"\nbatch done — {ok} succeeded, {failed} failed{extra}.")
 
 
 def cmd_list(args):

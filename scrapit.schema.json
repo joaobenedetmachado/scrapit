@@ -10,6 +10,12 @@
     {"required": ["sites"]}
   ],
   "properties": {
+    "max_expected_runtime": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 3600,
+      "description": "Directive lock lifetime in seconds when SCRAPIT_LOCK_REDIS_URL is set"
+    },
     "site": {
       "type": "string",
       "format": "uri",
